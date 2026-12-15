@@ -59,8 +59,25 @@ Not directly verified in the smoke (requires a person with physical mouse hardwa
 - Real physical click guard timing: gated accidental tap, held click, double-click, drag-and-drop, and the amber/green click indicator (logic is unit-tested; `SendInput` down injection and timer scheduling are implemented but not exercised with a physical mouse).
 - Foreground-app exclusion transition with a real second app, Remote Desktop pause, cursor warp, mixed-DPI multi-monitor, sleep/resume, touchpad/trackball.
 - Narrator, Magnifier, high contrast themes, Windows text scaling 200–225%, keyboard-only traversal with a screen reader, and user testing with people with tremor.
-- Velopack `Setup.exe` install, update download/apply, uninstall, and Start with Windows registry behavior. The first push to `main` runs the release workflow and will exercise publishing/packaging; its output must be checked before treating installation as verified.
+- Velopack `Setup.exe` silent install, update download/apply from an older installed version, uninstall, and Start with Windows registry behavior. The release workflow itself built and published the installer and feed assets (see below), but the install/update/uninstall flow has not been exercised on a machine yet.
 - Antivirus/SmartScreen behavior. v0.1.0 is unsigned.
+
+## GitHub Actions release record — 15 December 2026
+
+Repository: <https://github.com/eutychus/myosteady> (public, `main`). Two workflow runs were needed:
+
+1. **Run [49629242103](https://github.com/eutychus/myosteady/actions/runs/49629242103) — failed in the final verify step.** `verify` and every build/pack/draft-upload step succeeded; creating the draft produced `Myosteady-stable-Setup.exe`, `Myosteady-0.1.0-stable-full.nupkg`, portable zip, `releases.stable.json`, `assets.stable.json`, `RELEASES-stable`, and `SHA256SUMS.txt`. The verify step failed on a PowerShell parse error (`$tag:` needs `${tag}:`) before it read any asset; the workflow left the unpublished draft in place.
+2. **Run [49629756270](https://github.com/eutychus/myosteady/actions/runs/49629756270) — succeeded.** `verify` passed in 1m01s; `release` passed in 1m27s. It detected and deleted the leftover draft, rebuilt, recreated the draft, verified the assets, and published [v0.1.0](https://github.com/eutychus/myosteady/releases/tag/v0.1.0) at 2026-12-15 19:41:24 UTC.
+
+Published release assets (v0.1.0):
+
+- `Myosteady-stable-Setup.exe` — 80,278,006 bytes (per-user Velopack installer)
+- `Myosteady-0.1.0-stable-full.nupkg` — 72,697,334 bytes
+- `Myosteady-stable-Portable.zip` — 72,627,701 bytes
+- `releases.stable.json`, `assets.stable.json`, `RELEASES-stable` — Velopack feed metadata
+- `SHA256SUMS.txt` — 549 bytes
+
+This confirms GitHub-side verifying, building, packaging, draft replacement, asset verification, and publishing on `push` to `main`. It does **not** replace installing the published `Setup.exe` on a clean Windows account and testing an update, which remain manual steps. The Node.js 20 deprecation warnings for `actions/checkout@v4` and `actions/setup-dotnet@v4` are non-failing runner annotations; pinning/upgrading those actions can be handled with Dependabot.
 
 ## Manual Windows checklist (before a stable/signed release)
 

@@ -178,4 +178,4 @@ jobs:
 
           gh release edit $tag --repo "$env:REPO" --draft=false
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Write-Host "Published $tag: https://github.com/${{ github.repository }}/releases/tag/$tag"
+          Write-Host "Published ${tag}: https://github.com/${{ github.repository }}/releases/tag/$tag"

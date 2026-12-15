@@ -97,7 +97,7 @@ public partial class SettingsWindow : Window
         _calibrationPercent = 100;
         _showCalibrationResult = true;
         _calibrationMessage = result.Message;
-        _calibrationHasSuggestion = result.SuggestedStrength.HasValue;
+        _calibrationHasSuggestion = result.Status == CalibrationStatus.Ok && result.SuggestedStrength.HasValue;
         UpdateCalibrationUi();
     }
 
@@ -463,14 +463,14 @@ public partial class SettingsWindow : Window
 
     private void ApplyCalibration_Click(object sender, RoutedEventArgs e)
     {
-        var suggestion = _controller.LastCalibration?.SuggestedStrength;
-        if (suggestion is null)
+        var calibration = _controller.LastCalibration;
+        if (calibration is not { Status: CalibrationStatus.Ok, SuggestedStrength: int suggestion })
         {
             return;
         }
 
         _controller.ApplyCalibrationSuggestion();
-        _calibrationMessage = $"Applied strength {suggestion.Value} with speed-adaptive One Euro smoothing. Fine-tune it above whenever you like.";
+        _calibrationMessage = $"Applied strength {suggestion} with speed-adaptive One Euro smoothing. Fine-tune it above whenever you like.";
         _calibrationHasSuggestion = false;
         _showCalibrationResult = true;
         UpdateCalibrationUi();

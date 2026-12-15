@@ -50,6 +50,12 @@ public sealed class MouseHookService : IDisposable
         _handler = handler ?? throw new ArgumentNullException(nameof(handler));
     }
 
+    /// <summary>
+    /// Raised on the hook thread after an install, reinstall, or failed attempt so the app can
+    /// resync input state and refresh tray/status text. Handlers must return quickly and must not block.
+    /// </summary>
+    public event Action? HookChanged;
+
     public bool IsInstalled => _installed;
 
     public long CallbackCount => Interlocked.Read(ref _callbacks);
@@ -96,6 +102,7 @@ public sealed class MouseHookService : IDisposable
         _hookProc = HookCallback;
         InstallHook();
         _started.Set();
+        RaiseHookChanged();
 
         try
         {
@@ -151,8 +158,27 @@ public sealed class MouseHookService : IDisposable
             return;
         }
 
+        var wasInstalled = _installed;
         UninstallHook();
-        InstallHook(quiet: true);
+        InstallHook(quiet: wasInstalled);
+        if (_installed && !wasInstalled)
+        {
+            Log.Warn("Mouse hook recovered after being unavailable");
+        }
+
+        RaiseHookChanged();
+    }
+
+    private void RaiseHookChanged()
+    {
+        try
+        {
+            HookChanged?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            ThreadPool.QueueUserWorkItem(_ => Log.Error("Hook change handler failed", ex));
+        }
     }
 
     private void UninstallHook()

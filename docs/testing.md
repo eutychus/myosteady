@@ -14,11 +14,11 @@ pwsh ./scripts/check.ps1   # Windows
 Both run:
 
 1. `dotnet restore Myosteady.sln` and `dotnet build -c Release -warnaserror`.
-2. xUnit tests in `tests/Myosteady.Core.Tests` (109 tests at v0.1.0).
+2. xUnit tests in `tests/Myosteady.Core.Tests` (126 tests at v0.1.0).
 3. `tools/Myosteady.Sim` benchmark smoke (must produce a finite markdown table).
 4. `dotnet build src/Myosteady.App -c Release -p:StoreBuild=true` to verify the Store flavor still compiles.
 
-### What the 109 core tests cover
+### What the 126 core tests cover
 
 | Area | Coverage highlights |
 |---|---|
@@ -27,10 +27,10 @@ Both run:
 | Engine (`TremorEngineTests`) | Virtual raw position with speed scale, integer target without drift, deadband hold + leak, zero deadband, resync clears lag, duplicate/backward/huge timestamps stay finite, no overshoot, filter factory types. |
 | Click gate (`ClickGateTests`) | Hold/inject, early release suppress, physical up pass-through after held, ungated buttons, repeat down while pending, double-click timing at default hold, clean pairs at hold extremes, cancel pending, reset, hold clamp. |
 | Settings (`SettingsTests`) | Defaults match design, round-trip, kebab-case enums, invalid JSON returns null, clamping, NaN deadband, exclusion normalization/dedupe/matching, preset consistency. |
-| Calibration (`CalibrationTests`) | 6 Hz/5 px sine frequency + RMS + Balanced, small sine → Feather, large → 9, stationary → NoTremorDetected, empty/short → InsufficientData, single-axis, irregular sampling, non-finite skip, reset. |
+| Calibration (`CalibrationTests`) | 6 Hz/5 px sine frequency + RMS + Balanced, small sine → Feather, large → 9, stationary → NoTremorDetected, empty/short → InsufficientData, single-axis, irregular sampling, non-finite skip, reset; white noise, random walk, sub-band (0.5/1.5 Hz) and above-band (20 Hz) sines, sparse samples (8/64/99) and broadband in-band signals are rejected with no suggestion. |
 | Simulation (`SimulationTests`) | Clean path shape, hold-still power, all algorithms/strengths + baseline + finite non-negative metrics, stronger low-pass lowers residual, baseline zero attenuation, markdown shape. |
 | Input math (`InputMathTests`) | Absolute normalization corners/center, negative multi-monitor origins, clamping, degenerate screens, warp threshold boundaries and int extremes. |
-| Input pipeline (`InputPipelineTests`) | Inactive pass-through, first-move sync, deadband hold + leak, bypass/resync, warp resync, external injected move resync, injection failure fail-open, calibration suspends filter+guard and collects samples, guard routing/inject failure fault, guard disabled, pending cancellation on bypass, disabling while held passes up, RDP/exclusion/calibration bypass, filter change rebuild/resync. |
+| Input pipeline (`InputPipelineTests`) | Inactive pass-through, first-move sync, deadband hold + leak, bypass/resync, warp resync, `RequestResync`, external injected move resync, injection failure fail-open, calibration suspends filter+guard and collects samples, guard routing, repeated down does not restart pending, inject failure fault + matching up suppression, guard disabled, pending cancellation by bypass/remote/exclusion/calibration/guard-off/guard-change suppresses the matching orphan up, disabling while held passes up, RDP/exclusion/calibration bypass, filter change rebuild/resync. |
 
 Not covered by those tests: actual WPF rendering/automation, the real `WH_MOUSE_LL` callback, real `SendInput` behavior on physical hardware, antivirus/SmartScreen, Velopack install/update, multi-monitor mixed-DPI behavior, and physical-mouse ergonomics.
 
@@ -40,17 +40,17 @@ Environment: Windows 11 (build 10.0.26300), interactive session, physical displa
 
 Verified in the final smoke build:
 
-- App launches, creates its window, remains responsive, and logs `Mouse hook installed`, `Global hotkeys registered`, and `Started v0.1.0` in `%APPDATA%\Myosteady\logs\app.log`.
+- App launches, creates its window, remains responsive, and logs `Click indicator ready`, `Global hotkeys registered`, `Mouse hook installed`, and `Started v0.1.0` in `%APPDATA%\Myosteady\logs\app.log`. The overlay handle/styles are created via `EnsureHandle()` on the UI thread at startup so the first gated click can show it immediately.
 - First run opens the settings window with filtering off; status text says “Filtering is paused”.
 - **Toggle button** (UI Automation invoke): settings `enabled` becomes `true`, status headline becomes “Filtering is on”, reason text says pointer stabilization is active, and the saved JSON updates.
 - **Strength +/−** changes strength 5→6 (preset becomes `custom`) and 6→5 (preset returns to `balanced`).
 - **Pointer speed slider** set to 80 updates the label to `80%` and JSON `pointerSpeedPercent` to 80.
 - **Click guard checkbox** toggles `clickGuardEnabled` false→true; this is why the XAML uses `Checked`/`Unchecked` events rather than only `Click` (UI Automation TogglePattern initially exposed a miss).
 - **Right guard checkbox** updates `guardRight`; **hold slider** set to 200 updates label `200 ms` and `clickHoldMs` 200.
-- **Calibration start** enters “Measuring tremor - filtering is paused” and shows the paused-filtering explanation; **Calibration cancel** returns to “Filtering is on” and restores the default calibration text; letting it complete with no physical movement produces “Not enough motion was recorded.” (expected: injected automation input is ignored by design).
+- **Calibration start** enters “Measuring tremor - filtering is paused” and shows the paused-filtering explanation; **Calibration cancel** returns to “Filtering is on” and restores the default calibration text; letting it complete with no physical movement produces “Not enough motion data was recorded. Rest your hand on the mouse and try again.” and the Apply suggestion button stays absent (expected: injected automation input is ignored by design, and no suggestion is offered without data).
 - **Hidden `--tray` launch** after an enabled run starts with `MainWindowHandle=0`, `first run: False`, and resumes enabled filtering; launching a second instance (single-instance check) shows the existing window and leaves only one process.
 - **Window fit**: on the 150% scaled host the window is centered inside the monitor work area and fits (1380×1260 physical px within 5120×2088 work area); `FitToWorkArea` clamps to the monitor work area.
-- **Watchdog**: after replacing the zero-delta probe (which produced no hook callbacks on Windows 11) with the 30-second no-callback refresh, idle runs show no repeated reinstall warnings or errors.
+- **Watchdog**: after replacing the zero-delta probe (which produced no hook callbacks on Windows 11) with the 30-second no-callback refresh, idle runs show no repeated reinstall warnings or errors. `MouseHookService.HookChanged` now asks the pipeline to resync and refreshes tray/UI state after any install/reinstall attempt; `SystemEvents.DisplaySettingsChanged` asks for the same resync (logic covered by `RequestResync_NextPhysicalMovePassesThroughThenFiltersAgain`).
 - HD screenshot captured from the host is stored at [docs/screenshots/settings.png](screenshots/settings.png).
 
 Not directly verified in the smoke (requires a person with physical mouse hardware):

@@ -34,13 +34,25 @@ public partial class ClickIndicatorWindow : Window
             Hide();
         };
         SourceInitialized += OnSourceInitialized;
+
+        // SourceInitialized only fires once the Win32 handle exists. Create it now (on the UI
+        // thread) so the extended styles are applied before the first click needs the overlay.
+        try
+        {
+            _ = new WindowInteropHelper(this).EnsureHandle();
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Could not create the click indicator window", ex);
+            _canShow = false;
+        }
     }
 
-    public void ShowPending() => Dispatcher.BeginInvoke(() => ShowState(pending: true, autoHide: false));
+    public void ShowPending() => SafePost(() => ShowState(pending: true, autoHide: false));
 
-    public void ShowCommitted() => Dispatcher.BeginInvoke(() => ShowState(pending: false, autoHide: true));
+    public void ShowCommitted() => SafePost(() => ShowState(pending: false, autoHide: true));
 
-    public void HideNow() => Dispatcher.BeginInvoke(() =>
+    public void HideNow() => SafePost(() =>
     {
         _hideTimer.Stop();
         if (IsVisible)
@@ -58,11 +70,29 @@ public partial class ClickIndicatorWindow : Window
             var updated = existing | NativeMethods.WS_EX_TRANSPARENT | NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE;
             NativeMethods.SetWindowLongPtrW(handle, NativeMethods.GWL_EXSTYLE, new IntPtr(updated));
             _canShow = true;
+            Log.Info("Click indicator ready");
         }
         catch (Exception ex)
         {
             Log.Error("Could not configure the click indicator window", ex);
             _canShow = false;
+        }
+    }
+
+    private void SafePost(Action action)
+    {
+        try
+        {
+            if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+            {
+                return;
+            }
+
+            Dispatcher.BeginInvoke(action);
+        }
+        catch (Exception ex) when (ex is TaskCanceledException or InvalidOperationException)
+        {
+            // Dispatcher is shutting down; the indicator is optional.
         }
     }
 

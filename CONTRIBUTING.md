@@ -16,7 +16,7 @@ Requirements: .NET 10 SDK. Optional: Python 3 with Pillow to regenerate icons (`
 ```bash
 # Linux/macOS
 bash scripts/bootstrap.sh   # optional: install .NET 10 into .tools/dotnet if missing
-bash scripts/check.sh       # restore, build, 109 core tests, benchmark smoke, Store compile check
+bash scripts/check.sh       # restore, build, 126 core tests, benchmark smoke, Store compile check
 bash scripts/build-local.sh # self-contained win-x64 publish into artifacts/publish
 
 # Windows

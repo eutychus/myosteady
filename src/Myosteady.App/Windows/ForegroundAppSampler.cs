@@ -15,6 +15,7 @@ public sealed class ForegroundAppSampler : IDisposable
     private string? _lastProcess;
     private bool _lastRemote;
     private bool _disposed;
+    private int _polling;
 
     public ForegroundAppSampler()
     {
@@ -33,7 +34,7 @@ public sealed class ForegroundAppSampler : IDisposable
 
     private void Poll(object? state)
     {
-        if (_disposed)
+        if (_disposed || Interlocked.Exchange(ref _polling, 1) != 0)
         {
             return;
         }
@@ -50,7 +51,8 @@ public sealed class ForegroundAppSampler : IDisposable
                 {
                     try
                     {
-                        processName = Process.GetProcessById((int)pid).ProcessName;
+                        using var process = Process.GetProcessById((int)pid);
+                        processName = process.ProcessName;
                     }
                     catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
                     {
@@ -70,6 +72,10 @@ public sealed class ForegroundAppSampler : IDisposable
         catch (Exception ex)
         {
             Log.Error("Foreground app sampling failed", ex);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _polling, 0);
         }
     }
 }

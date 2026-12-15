@@ -15,8 +15,11 @@ public sealed class TremorCalibrator
     public const double MaxFrequencyHz = 12.0;
     public const double FrequencyStepHz = 0.25;
     public const double MinJitterRmsPx = 0.5;
+    public const int MinSamples = 100;
+    public const double MaxSampleGapMs = 500.0;
+    public const double MinConfidence = 0.45;
+    public const double MinBandVarianceRatio = 0.25;
 
-    private const int MinSamples = 8;
     private readonly List<MotionSample> _samples = [];
 
     public int SampleCount => _samples.Count;
@@ -42,11 +45,19 @@ public sealed class TremorCalibrator
 
         var ordered = _samples.OrderBy(s => s.TimeMs).ToList();
         var t0 = ordered[0].TimeMs;
-        var spanMs = ordered[^1].TimeMs - t0;
-        var spanSeconds = spanMs / 1000.0;
+        var spanSeconds = ((double)ordered[^1].TimeMs - t0) / 1000.0;
         if (spanSeconds < MinSpanSeconds)
         {
             return Insufficient();
+        }
+
+        // Sparse or gappy captures cannot support a 3–12 Hz estimate; reject them before analysis.
+        for (var i = 1; i < ordered.Count; i++)
+        {
+            if ((double)ordered[i].TimeMs - ordered[i - 1].TimeMs > MaxSampleGapMs)
+            {
+                return Insufficient();
+            }
         }
 
         var n = (int)Math.Floor(spanSeconds * SampleRateHz) + 1;
@@ -69,15 +80,12 @@ public sealed class TremorCalibrator
             jitterSquared += (x[i] * x[i]) + (y[i] * y[i]);
         }
 
-        var jitterRms = Math.Sqrt(jitterSquared / n);
+        var jitterVariance = jitterSquared / n;
+        var jitterRms = Math.Sqrt(jitterVariance);
         if (jitterRms < MinJitterRmsPx)
         {
-            return new CalibrationResult(
-                CalibrationStatus.NoTremorDetected,
-                null,
+            return NoTremor(
                 jitterRms,
-                null,
-                null,
                 "Very little shake was detected. No change was suggested; you can still choose a preset manually.");
         }
 
@@ -128,13 +136,23 @@ public sealed class TremorCalibrator
 
         if (totalBandPower <= double.Epsilon || peakPower <= 0)
         {
-            return new CalibrationResult(
-                CalibrationStatus.NoTremorDetected,
-                null,
+            return NoTremor(
                 jitterRms,
-                null,
-                null,
                 "Very little shake was detected. No change was suggested; you can still choose a preset manually.");
+        }
+
+        var confidence = Math.Clamp(peakPower / totalBandPower, 0.0, 1.0);
+        var peakAtBandEdge = peakBin == 0 || peakBin == binCount - 1;
+        var bandVarianceRatio = jitterVariance > 0 ? totalBandPower / jitterVariance : 0.0;
+
+        // Require a clear, interior peak and meaningful energy in the 3–12 Hz band. Without these
+        // gates, sub-band/above-band motion, random noise, and broadband signals leak into the
+        // DFT bins and get reported as a confident tremor frequency.
+        if (peakAtBandEdge || confidence < MinConfidence || bandVarianceRatio < MinBandVarianceRatio)
+        {
+            return NoTremor(
+                jitterRms,
+                "No clear rhythmic shake between 3 and 12 Hz was detected. Rest your hand on the mouse and try again, or choose a preset manually.");
         }
 
         // Reduce edge-bin bias: neighbors are included by parabolic interpolation when available.
@@ -153,7 +171,6 @@ public sealed class TremorCalibrator
         }
 
         var frequencyHz = MinFrequencyHz + (refinedBin * FrequencyStepHz);
-        var confidence = Math.Clamp(peakPower / totalBandPower, 0.0, 1.0);
         var strength = SuggestStrength(jitterRms);
         var presetLabel = strength switch
         {
@@ -186,7 +203,15 @@ public sealed class TremorCalibrator
         null,
         null,
         null,
-        "Not enough motion was recorded. Rest your hand on the mouse and try again.");
+        "Not enough motion data was recorded. Rest your hand on the mouse and try again.");
+
+    private static CalibrationResult NoTremor(double jitterRmsPx, string message) => new(
+        CalibrationStatus.NoTremorDetected,
+        null,
+        jitterRmsPx,
+        null,
+        null,
+        message);
 
     private static void Resample(List<MotionSample> ordered, long t0, double dt, double[] x, double[] y)
     {

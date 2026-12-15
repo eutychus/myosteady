@@ -139,6 +139,92 @@ public class CalibrationTests
     }
 
     [Fact]
+    public void WhiteNoiseDelta_IsNotReportedAsTremor()
+    {
+        var random = new Random(42);
+        var samples = Enumerable.Range(0, 625)
+            .Select(i => new MotionSample(i * 8L, (random.NextDouble() - 0.5) * 8, (random.NextDouble() - 0.5) * 8));
+
+        var result = Analyze(samples);
+
+        Assert.Equal(CalibrationStatus.NoTremorDetected, result.Status);
+        Assert.Null(result.FrequencyHz);
+        Assert.Null(result.Confidence);
+        Assert.Null(result.SuggestedStrength);
+    }
+
+    [Fact]
+    public void RandomWalk_IsNotReportedAsTremor()
+    {
+        var random = new Random(7);
+        var samples = Enumerable.Range(0, 625)
+            .Select(i => new MotionSample(i * 8L, (random.NextDouble() * 4) - 2, 0));
+
+        var result = Analyze(samples);
+
+        Assert.Equal(CalibrationStatus.NoTremorDetected, result.Status);
+        Assert.Null(result.FrequencyHz);
+        Assert.Null(result.SuggestedStrength);
+    }
+
+    [Theory]
+    [InlineData(0.5)]
+    [InlineData(1.5)]
+    [InlineData(20.0)]
+    public void OutOfBandSine_IsNotReportedAsTremor(double frequencyHz)
+    {
+        var result = Analyze(SineSamples(frequencyHz, 5.0));
+
+        Assert.Equal(CalibrationStatus.NoTremorDetected, result.Status);
+        Assert.Null(result.FrequencyHz);
+        Assert.Null(result.Confidence);
+        Assert.Null(result.SuggestedStrength);
+    }
+
+    [Theory]
+    [InlineData(8)]
+    [InlineData(64)]
+    [InlineData(99)]
+    public void SparseSamples_AreInsufficientData(int count)
+    {
+        var samples = Enumerable.Range(0, count)
+            .Select(i =>
+            {
+                var t = i * 5000.0 / Math.Max(1, count - 1) / 1000.0;
+                return new MotionSample((long)Math.Round(t * 1000), 5 * Math.Sin(2 * Math.PI * 6 * t), 0);
+            })
+            .ToList();
+
+        var result = Analyze(samples);
+
+        Assert.Equal(CalibrationStatus.InsufficientData, result.Status);
+        Assert.Null(result.FrequencyHz);
+        Assert.Null(result.SuggestedStrength);
+    }
+
+    [Fact]
+    public void BroadbandInBandSignal_HasNoDominantSuggestion()
+    {
+        double[] frequencies = [3.5, 4.75, 6.0, 7.25, 8.5, 10.0, 11.25];
+        const double rate = 125.0;
+        var dt = 1.0 / rate;
+        var samples = new List<MotionSample>();
+        var previous = 0.0;
+        for (var i = 0; i < 625; i++)
+        {
+            var t = i * dt;
+            var value = frequencies.Sum(f => 2.0 * Math.Sin((2 * Math.PI * f * t) + f));
+            samples.Add(new MotionSample((long)Math.Round(t * 1000), value - previous, 0));
+            previous = value;
+        }
+
+        var result = Analyze(samples);
+
+        Assert.NotEqual(CalibrationStatus.Ok, result.Status);
+        Assert.Null(result.SuggestedStrength);
+    }
+
+    [Fact]
     public void Reset_ClearsSamples()
     {
         var calibrator = new TremorCalibrator();

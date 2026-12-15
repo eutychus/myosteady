@@ -225,7 +225,7 @@ public class InputPipelineTests
         pipeline.ProcessMove(100, 100, injected: false, eventTimeMs: 0, nowMs: 0);
         var move = pipeline.ProcessMove(104, 99, injected: false, eventTimeMs: 8, nowMs: 8);
 
-        Assert.Equal(ClickGateAction.PassThrough, down);
+        Assert.Equal(ClickGateAction.PassThrough, down.Action);
         Assert.False(tick.InjectionFailed);
         Assert.Equal(ClickGateAction.PassThrough, tick.Action);
         Assert.Equal(ClickGateAction.PassThrough, up);
@@ -243,7 +243,9 @@ public class InputPipelineTests
         var settings = ActiveSettings();
         var (pipeline, injector) = Create(settings);
 
-        Assert.Equal(ClickGateAction.Suppress, pipeline.ProcessButtonDown(MouseButton.Left, 1000));
+        var firstDown = pipeline.ProcessButtonDown(MouseButton.Left, 1000);
+        Assert.Equal(ClickGateAction.Suppress, firstDown.Action);
+        Assert.True(firstDown.StartedPending);
         var early = pipeline.ProcessButtonTick(MouseButton.Left, 1100);
         Assert.Equal(ClickGateAction.Suppress, early.Action);
         Assert.Empty(injector.Buttons);
@@ -258,19 +260,35 @@ public class InputPipelineTests
     }
 
     [Fact]
-    public void Guard_InjectedDownFailureFaultsOpen()
+    public void RepeatDownWhilePending_DoesNotStartAnotherPending()
+    {
+        var settings = ActiveSettings();
+        var (pipeline, _) = Create(settings);
+        var first = pipeline.ProcessButtonDown(MouseButton.Left, 1000);
+        Assert.True(first.StartedPending);
+
+        var repeat = pipeline.ProcessButtonDown(MouseButton.Left, 1080);
+
+        Assert.Equal(ClickGateAction.Suppress, repeat.Action);
+        Assert.False(repeat.StartedPending);
+        Assert.Equal(ClickGateAction.InjectDown, pipeline.ProcessButtonTick(MouseButton.Left, 1150).Action);
+    }
+
+    [Fact]
+    public void Guard_InjectedDownFailureFaultsOpenAndSuppressesMatchingUp()
     {
         var settings = ActiveSettings();
         var (pipeline, injector) = Create(settings);
         injector.FailButtons = true;
-        Assert.Equal(ClickGateAction.Suppress, pipeline.ProcessButtonDown(MouseButton.Left, 1000));
+        Assert.True(pipeline.ProcessButtonDown(MouseButton.Left, 1000).StartedPending);
 
         var failed = pipeline.ProcessButtonTick(MouseButton.Left, 1200);
 
         Assert.True(failed.InjectionFailed);
         Assert.Equal(ClickGateAction.PassThrough, failed.Action);
         Assert.False(pipeline.GateActive);
-        Assert.Equal(ClickGateAction.PassThrough, pipeline.ProcessButtonDown(MouseButton.Left, 1300));
+        Assert.Equal(ClickGateAction.Suppress, pipeline.ProcessButtonUp(MouseButton.Left, 1250));
+        Assert.Equal(ClickGateAction.PassThrough, pipeline.ProcessButtonDown(MouseButton.Left, 1300).Action);
         Assert.Equal(ClickGateAction.PassThrough, pipeline.ProcessButtonUp(MouseButton.Left, 1350));
     }
 
@@ -280,23 +298,66 @@ public class InputPipelineTests
         var settings = ActiveSettings(s => s.ClickGuardEnabled = false);
         var (pipeline, _) = Create(settings);
 
-        Assert.Equal(ClickGateAction.PassThrough, pipeline.ProcessButtonDown(MouseButton.Left, 1000));
+        Assert.Equal(ClickGateAction.PassThrough, pipeline.ProcessButtonDown(MouseButton.Left, 1000).Action);
         Assert.Equal(ClickGateAction.PassThrough, pipeline.ProcessButtonUp(MouseButton.Left, 1100));
         Assert.Equal(ClickGateAction.PassThrough, pipeline.ProcessButtonTick(MouseButton.Left, 1200).Action);
     }
 
     [Fact]
-    public void GuardPendingCanceledWhenBypassed()
+    public void GuardPendingCanceledByBypass_SuppressesMatchingPhysicalUp()
     {
         var settings = ActiveSettings();
         var (pipeline, _) = Create(settings);
-        pipeline.ProcessButtonDown(MouseButton.Left, 1000);
+        Assert.True(pipeline.ProcessButtonDown(MouseButton.Left, 1000).StartedPending);
 
         pipeline.UpdateState(settings, enabled: true, bypassed: true);
-        Assert.Equal(ClickGateAction.PassThrough, pipeline.ProcessButtonUp(MouseButton.Left, 1050));
+        Assert.Equal(ClickGateAction.Suppress, pipeline.ProcessButtonUp(MouseButton.Left, 1050));
+        Assert.Equal(ClickGateAction.PassThrough, pipeline.ProcessButtonUp(MouseButton.Left, 1060));
 
         pipeline.UpdateState(settings, enabled: true, bypassed: false);
-        Assert.Equal(ClickGateAction.Suppress, pipeline.ProcessButtonDown(MouseButton.Left, 2000));
+        Assert.True(pipeline.ProcessButtonDown(MouseButton.Left, 2000).StartedPending);
+    }
+
+    [Theory]
+    [InlineData("bypass")]
+    [InlineData("remote")]
+    [InlineData("excluded")]
+    [InlineData("calibrating")]
+    [InlineData("guard-off")]
+    [InlineData("guard-change")]
+    public void PendingCancellation_SuppressesMatchingPhysicalUp(string reason)
+    {
+        var settings = ActiveSettings();
+        var (pipeline, _) = Create(settings);
+        Assert.True(pipeline.ProcessButtonDown(MouseButton.Left, 1000).StartedPending);
+
+        var changed = settings.Clone();
+        switch (reason)
+        {
+            case "bypass":
+                pipeline.UpdateState(settings, enabled: true, bypassed: true);
+                break;
+            case "remote":
+                pipeline.UpdateState(settings, enabled: true, remoteDesktop: true);
+                break;
+            case "excluded":
+                pipeline.UpdateState(settings, enabled: true, excluded: true);
+                break;
+            case "calibrating":
+                pipeline.UpdateState(settings, enabled: true, calibrating: true);
+                break;
+            case "guard-off":
+                changed.ClickGuardEnabled = false;
+                pipeline.UpdateState(changed, enabled: true);
+                break;
+            case "guard-change":
+                changed.GuardRight = true;
+                pipeline.UpdateState(changed, enabled: true);
+                break;
+        }
+
+        Assert.Equal(ClickGateAction.Suppress, pipeline.ProcessButtonUp(MouseButton.Left, 1100));
+        Assert.Equal(ClickGateAction.PassThrough, pipeline.ProcessButtonUp(MouseButton.Left, 1110));
     }
 
     [Fact]
@@ -304,12 +365,35 @@ public class InputPipelineTests
     {
         var settings = ActiveSettings();
         var (pipeline, _) = Create(settings);
-        pipeline.ProcessButtonDown(MouseButton.Left, 1000);
+        Assert.True(pipeline.ProcessButtonDown(MouseButton.Left, 1000).StartedPending);
         pipeline.ProcessButtonTick(MouseButton.Left, 1200);
 
         pipeline.UpdateState(settings, enabled: false);
 
         Assert.Equal(ClickGateAction.PassThrough, pipeline.ProcessButtonUp(MouseButton.Left, 1300));
+    }
+
+    [Fact]
+    public void RequestResync_NextPhysicalMovePassesThroughThenFiltersAgain()
+    {
+        var settings = ActiveSettings();
+        var (pipeline, injector) = Create(settings);
+        pipeline.ProcessMove(100, 100, injected: false, eventTimeMs: 0, nowMs: 0);
+        var injected = pipeline.ProcessMove(110, 100, injected: false, eventTimeMs: 8, nowMs: 8);
+        var target = injected.InjectedTarget!.Value;
+        pipeline.ProcessMove(target.X, target.Y, injected: true, eventTimeMs: 9, nowMs: 9);
+        var movesBefore = injector.Moves.Count;
+        var resyncX = target.X + 80;
+
+        pipeline.RequestResync();
+        var resync = pipeline.ProcessMove(resyncX, 100, injected: false, eventTimeMs: 16, nowMs: 16);
+        var next = pipeline.ProcessMove(resyncX + 10, 100, injected: false, eventTimeMs: 24, nowMs: 24);
+
+        Assert.False(resync.Suppress);
+        Assert.Equal(movesBefore, injector.Moves.Count - 1);
+        Assert.True(next.Suppress);
+        Assert.NotNull(next.InjectedTarget);
+        Assert.InRange(next.InjectedTarget!.Value.X, resyncX + 1, resyncX + 4);
     }
 
     [Theory]
@@ -329,7 +413,7 @@ public class InputPipelineTests
         Assert.False(pipeline.FilteringActive);
         Assert.False(move.Suppress);
         Assert.Empty(injector.Moves);
-        Assert.Equal(ClickGateAction.PassThrough, down);
+        Assert.Equal(ClickGateAction.PassThrough, down.Action);
     }
 
     [Fact]

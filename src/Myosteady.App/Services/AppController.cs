@@ -76,6 +76,7 @@ public sealed class AppController : IDisposable
             CalibrationSampleSink = OnCalibrationSample,
         };
         _hook = new MouseHookService(HandleHookEvent);
+        _hook.HookChanged += OnHookChanged;
         _updates = new UpdateService(OnUpdateStatusFromAnyThread);
 
         _saveTimer = new DispatcherTimer(DispatcherPriority.Background, dispatcher)
@@ -216,11 +217,21 @@ public sealed class AppController : IDisposable
         _hotkeys.Register(_window);
         _foreground.Changed += OnForegroundChanged;
         _foreground.Start();
+        try
+        {
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Display change notifications unavailable ({ex.GetType().Name})");
+        }
+
         var hookStarted = _hook.Start();
         _pipeline.UpdateState(_settings, _settings.Enabled);
         _tray.Show();
         _tray.SetCalibrating(false);
         UpdateTrayCore();
+        RaiseChangedOnUiThread();
 
         if (_firstRun || !_startHidden)
         {
@@ -256,6 +267,7 @@ public sealed class AppController : IDisposable
             }
 
             _window.Activate();
+            RaiseChangedOnUiThread();
         });
     }
 
@@ -421,7 +433,7 @@ public sealed class AppController : IDisposable
 
     public void ApplyCalibrationSuggestion()
     {
-        if (LastCalibration?.SuggestedStrength is not int strength)
+        if (LastCalibration is not { Status: CalibrationStatus.Ok, SuggestedStrength: int strength })
         {
             return;
         }
@@ -460,8 +472,9 @@ public sealed class AppController : IDisposable
 
         if (_settings.Enabled)
         {
+            // Keep the pipeline, saved settings, and UI consistent even if the update fails to start.
             _settings.Enabled = false;
-            SaveNow();
+            ApplyState(saveImmediately: true);
         }
 
         _updates.ApplyAndRestart();
@@ -513,6 +526,17 @@ public sealed class AppController : IDisposable
         }
 
         _disposed = true;
+        try
+        {
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Could not unsubscribe display change notifications ({ex.GetType().Name})");
+        }
+
+        _hook.HookChanged -= OnHookChanged;
+        _foreground.Changed -= OnForegroundChanged;
         _hotkeys.Dispose();
         _foreground.Dispose();
         _hook.Dispose();
@@ -675,7 +699,45 @@ public sealed class AppController : IDisposable
         }
     }
 
-    private void OnForegroundChanged(string? processName, bool remote)
+    private void OnForegroundChanged(string? processName, bool remote) =>
+        PostToUi(() => ApplyForegroundChange(processName, remote));
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e) =>
+        PostToUi(HandleDisplaySettingsChanged);
+
+    private void HandleDisplaySettingsChanged()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        lock (_pipelineLock)
+        {
+            _pipeline.RequestResync();
+        }
+
+        Log.Info("Display settings changed; cursor filtering will resync on the next movement");
+        RaiseChangedOnUiThread();
+    }
+
+    private void OnHookChanged()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        // Runs on the hook thread; never block on UI work.
+        lock (_pipelineLock)
+        {
+            _pipeline.RequestResync();
+        }
+
+        AfterPipelineStateChanged();
+    }
+
+    private void ApplyForegroundChange(string? processName, bool remote)
     {
         if (_disposed)
         {
@@ -801,22 +863,26 @@ public sealed class AppController : IDisposable
                     return false;
                 }
 
-                ClickGateAction action;
-                bool pending;
+                ButtonDecision decision;
                 lock (_pipelineLock)
                 {
-                    action = _pipeline.ProcessButtonDown(hookEvent.Button, hookEvent.NowMs);
-                    pending = action == ClickGateAction.Suppress && _pipeline.Gate.GetState(hookEvent.Button) == ClickGateState.Pending;
+                    decision = _pipeline.ProcessButtonDown(hookEvent.Button, hookEvent.NowMs);
                 }
 
-                if (pending)
+                if (decision.Action != ClickGateAction.Suppress)
+                {
+                    return false;
+                }
+
+                // Only a fresh Idle→Pending transition schedules a timer. A repeated down while
+                // Pending/Held is suppressed without restarting or duplicating the hold timer.
+                if (decision.StartedPending)
                 {
                     ScheduleGateTick(hookEvent.Button);
                     _indicator?.ShowPending();
-                    return true;
                 }
 
-                return action == ClickGateAction.Suppress;
+                return true;
             }
 
             case HookEventKind.ButtonUp:
@@ -856,6 +922,12 @@ public sealed class AppController : IDisposable
     {
         var due = Math.Max(1, delayMs ?? (_settings.ClickHoldMs + 2));
         var timer = new ThreadingTimer(OnGateTick, button, Timeout.Infinite, Timeout.Infinite);
+        if (_disposed)
+        {
+            timer.Dispose();
+            return;
+        }
+
         lock (_timerGate)
         {
             if (_gateTimers.Remove(button, out var old))
@@ -864,9 +936,16 @@ public sealed class AppController : IDisposable
             }
 
             _gateTimers[button] = timer;
+            try
+            {
+                timer.Change(due, Timeout.Infinite);
+            }
+            catch (ObjectDisposedException)
+            {
+                _gateTimers.Remove(button);
+                timer.Dispose();
+            }
         }
-
-        timer.Change(due, Timeout.Infinite);
     }
 
     private void CancelGateTimer(MouseButton button)

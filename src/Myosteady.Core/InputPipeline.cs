@@ -13,6 +13,8 @@ public interface IInputInjector
 
 public readonly record struct MoveDecision(bool Suppress, IntPoint? InjectedTarget, bool InjectionFailed = false);
 
+public readonly record struct ButtonDecision(ClickGateAction Action, bool StartedPending);
+
 public readonly record struct PipelineTickResult(ClickGateAction Action, bool InjectionFailed);
 
 /// <summary>
@@ -26,6 +28,7 @@ public sealed class InputPipeline
     private readonly IInputInjector _injector;
     private readonly Func<VirtualScreen> _screenProvider;
     private readonly ClickGate _gate = new();
+    private readonly bool[] _swallowedDown = new bool[3];
     private AppSettings _settings = SettingsValidator.Normalize(new AppSettings());
     private TremorEngine? _engine;
     private IntPoint _lastActual;
@@ -51,6 +54,12 @@ public sealed class InputPipeline
     public bool Calibrating => _calibrating;
 
     public ClickGate Gate => _gate;
+
+    /// <summary>
+    /// Requests a realignment on the next physical move (display/DPI change, hook recovery, etc.).
+    /// The next physical event passes through unchanged and seeds the engine at its true position.
+    /// </summary>
+    public void RequestResync() => _needsResync = true;
 
     public void UpdateState(
         AppSettings settings,
@@ -202,11 +211,46 @@ public sealed class InputPipeline
         return new MoveDecision(Suppress: false, InjectedTarget: null, InjectionFailed: true);
     }
 
-    public ClickGateAction ProcessButtonDown(MouseButton button, long nowMs) =>
-        GateActive ? _gate.OnDown(button, nowMs) : ClickGateAction.PassThrough;
+    public ButtonDecision ProcessButtonDown(MouseButton button, long nowMs)
+    {
+        var index = ButtonIndex(button);
+        if (!GateActive)
+        {
+            // No press is being swallowed while the gate is inactive, so a new press passes through.
+            _swallowedDown[index] = false;
+            return new ButtonDecision(ClickGateAction.PassThrough, StartedPending: false);
+        }
 
-    public ClickGateAction ProcessButtonUp(MouseButton button, long nowMs) =>
-        GateActive ? _gate.OnUp(button, nowMs) : ClickGateAction.PassThrough;
+        var wasIdle = _gate.GetState(button) == ClickGateState.Idle;
+        var action = _gate.OnDown(button, nowMs);
+        if (wasIdle && action == ClickGateAction.Suppress && _gate.GetState(button) == ClickGateState.Pending)
+        {
+            _swallowedDown[index] = true;
+            return new ButtonDecision(action, StartedPending: true);
+        }
+
+        // Repeat down while Pending/Held: suppress, but do not start a new pending cycle.
+        return new ButtonDecision(action, StartedPending: false);
+    }
+
+    public ClickGateAction ProcessButtonUp(MouseButton button, long nowMs)
+    {
+        var index = ButtonIndex(button);
+        if (_swallowedDown[index])
+        {
+            // The matching physical down was swallowed and no button-down was injected.
+            // Always suppress its up, even if the gate was reset by bypass/exclusion/calibration.
+            _swallowedDown[index] = false;
+            if (GateActive)
+            {
+                _ = _gate.OnUp(button, nowMs);
+            }
+
+            return ClickGateAction.Suppress;
+        }
+
+        return GateActive ? _gate.OnUp(button, nowMs) : ClickGateAction.PassThrough;
+    }
 
     public PipelineTickResult ProcessButtonTick(MouseButton button, long nowMs)
     {
@@ -223,6 +267,8 @@ public sealed class InputPipeline
 
         if (_injector.ButtonDown(button))
         {
+            // The target now has a matching down, so the physical up must pass through.
+            _swallowedDown[ButtonIndex(button)] = false;
             return new PipelineTickResult(ClickGateAction.InjectDown, InjectionFailed: false);
         }
 
@@ -230,6 +276,14 @@ public sealed class InputPipeline
         _guardFaulted = true;
         return new PipelineTickResult(ClickGateAction.PassThrough, InjectionFailed: true);
     }
+
+    private static int ButtonIndex(MouseButton button) => button switch
+    {
+        MouseButton.Left => 0,
+        MouseButton.Right => 1,
+        MouseButton.Middle => 2,
+        _ => 0,
+    };
 
     private static MoveDecision PassThrough() => new(Suppress: false, InjectedTarget: null);
 }

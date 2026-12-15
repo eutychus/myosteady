@@ -59,10 +59,12 @@ jobs:
         id: check
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Continue'
           $tag = "${{ steps.version.outputs.tag }}"
-          $json = gh release view $tag --repo "$env:REPO" --json isDraft,publishedAt 2>$null
-          if ($LASTEXITCODE -eq 0 -and $json) {
-            $release = $json | ConvertFrom-Json
+          $output = gh release view $tag --repo "$env:REPO" --json isDraft,publishedAt 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          if ($code -eq 0) {
+            $release = $output | ConvertFrom-Json
             if (-not $release.isDraft) {
               Write-Host "Release $tag is already published; nothing to do."
               "skip=true" >> $env:GITHUB_OUTPUT
@@ -71,8 +73,18 @@ jobs:
             Write-Host "Removing leftover draft release $tag before rebuilding it."
             gh release delete $tag --repo "$env:REPO" --yes
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            "skip=false" >> $env:GITHUB_OUTPUT
+            exit 0
           }
+          if ($output -notmatch '(?i)not found|Could not resolve') {
+            throw "gh release view failed for ${tag}: $output"
+          }
+          # Expected on the first push for this version: no release exists yet.
           "skip=false" >> $env:GITHUB_OUTPUT
+          # GitHub Actions appends an `exit $LASTEXITCODE` check after shell: pwsh scripts,
+          # so clear the nonzero status from the lookup and end the step successfully.
+          $global:LASTEXITCODE = 0
+          exit 0
 
       - name: Publish self-contained win-x64 app
         if: steps.check.outputs.skip != 'true'

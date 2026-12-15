@@ -1,0 +1,6 @@
+# Optional, no-paywall support for Myosteady.
+# GitHub Sponsors is not active for this account yet, so the Sponsor button points
+# at the README support section. Once github.com/sponsors/eutychus is enabled,
+# replace the custom entry below with:
+#   github: [eutychus]
+custom: ["https://github.com/eutychus/myosteady#support"]

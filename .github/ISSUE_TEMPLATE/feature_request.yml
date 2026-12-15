@@ -1,0 +1,44 @@
+name: Feature request
+description: Suggest an improvement for steadier pointing, fewer accidental clicks, accessibility, or distribution.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Myosteady is an assistive convenience tool, not a medical device. Feature requests should not promise diagnosis, treatment, or clinical outcomes.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem are you trying to solve?
+      description: Describe the task and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would help?
+      description: A setting, interaction, or behavior you would like. Alternatives are welcome.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Pointer stabilization / filters
+        - Accidental-click guard
+        - Calibration / tuning
+        - Accessibility / UI
+        - Install / update / Store
+        - Documentation / research
+        - Other
+    validations:
+      required: true
+  - type: checkboxes
+    id: constraints
+    attributes:
+      label: Fit with the project
+      options:
+        - label: I understand Myosteady does not currently filter elevated apps, UAC/lock screens, or raw-input games, and I am not assuming that will change.
+        - label: I understand all features remain free and there is no paywall or paid tier.

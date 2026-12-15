@@ -1,0 +1,169 @@
+name: Release
+
+# Release builds happen only on GitHub, and only when commits land on main.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify
+        shell: pwsh
+        run: ./scripts/check.ps1
+
+  release:
+    needs: verify
+    runs-on: windows-2025
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      REPO_URL: https://github.com/${{ github.repository }}
+      VELOPACK_VERSION: '1.2.161'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Read version
+        id: version
+        shell: pwsh
+        run: |
+          [xml]$props = Get-Content Directory.Build.props
+          $version = [string]($props.Project.PropertyGroup.Version | Select-Object -First 1)
+          if ([string]::IsNullOrWhiteSpace($version)) { throw 'Version is missing from Directory.Build.props.' }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "tag=v$version" >> $env:GITHUB_OUTPUT
+
+      - name: Skip published versions, clear leftover drafts
+        id: check
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.version.outputs.tag }}"
+          $json = gh release view $tag --repo "$env:REPO" --json isDraft,publishedAt 2>$null
+          if ($LASTEXITCODE -eq 0 -and $json) {
+            $release = $json | ConvertFrom-Json
+            if (-not $release.isDraft) {
+              Write-Host "Release $tag is already published; nothing to do."
+              "skip=true" >> $env:GITHUB_OUTPUT
+              exit 0
+            }
+            Write-Host "Removing leftover draft release $tag before rebuilding it."
+            gh release delete $tag --repo "$env:REPO" --yes
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          "skip=false" >> $env:GITHUB_OUTPUT
+
+      - name: Publish self-contained win-x64 app
+        if: steps.check.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          dotnet publish src/Myosteady.App/Myosteady.App.csproj -c Release -r win-x64 --self-contained true -o artifacts/publish
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Install Velopack CLI
+        if: steps.check.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path .tools/vpk | Out-Null
+          dotnet tool install vpk --version $env:VELOPACK_VERSION --tool-path .tools/vpk
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $vpk = Get-ChildItem .tools/vpk -File | Where-Object { $_.Name -in @('vpk.exe', 'vpk') } | Select-Object -First 1
+          if (-not $vpk) { throw 'vpk launcher was not found under .tools/vpk.' }
+          "VPK_EXE=$($vpk.FullName)" >> $env:GITHUB_ENV
+
+      - name: Fetch previous release (for delta packages)
+        if: steps.check.outputs.skip != 'true'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          & $env:VPK_EXE download github --repoUrl $env:REPO_URL --token $env:GH_TOKEN --channel stable --outputDir artifacts/releases
+
+      - name: Pack Velopack release assets (unsigned)
+        if: steps.check.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $notes = "docs/releases/v$version.md"
+          $arguments = @(
+            'pack',
+            '-u', 'Myosteady',
+            '-v', $version,
+            '-p', 'artifacts/publish',
+            '-e', 'Myosteady.exe',
+            '-i', 'assets/icon.ico',
+            '--packTitle', 'Myosteady',
+            '--packAuthors', 'Brad Murray and Myosteady contributors',
+            '--channel', 'stable',
+            '-o', 'artifacts/releases'
+          )
+          if (Test-Path $notes) { $arguments += @('--releaseNotes', $notes) }
+          & $env:VPK_EXE @arguments
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem artifacts/releases -File | Format-Table Name, Length
+
+      - name: Create draft release and upload assets
+        if: steps.check.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $tag = "${{ steps.version.outputs.tag }}"
+          $notes = "docs/releases/v$version.md"
+          if (-not (Test-Path $notes)) {
+            $notes = 'artifacts/release-notes.md'
+            @"
+          # Myosteady $version
+
+          Unsigned direct-download alpha build. See the repository README and release checklist for known limitations.
+          "@ | Set-Content -Encoding utf8 $notes
+          }
+
+          $files = Get-ChildItem artifacts/releases -File | Where-Object { $_.Name -ne 'SHA256SUMS.txt' } | Sort-Object Name
+          $hashLines = $files | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
+          }
+          $hashLines | Set-Content -Encoding ascii (Join-Path 'artifacts/releases' 'SHA256SUMS.txt')
+
+          $assets = @(Get-ChildItem artifacts/releases -File | ForEach-Object { $_.FullName })
+          gh release create $tag @assets --repo "$env:REPO" --draft --title "Myosteady $version" --target "$env:GITHUB_SHA" --notes-file $notes
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify draft assets, then publish the release
+        if: steps.check.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.version.outputs.tag }}"
+          $release = gh release view $tag --repo "$env:REPO" --json isDraft,assets,tagName | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw "Could not read draft release $tag." }
+          if (-not $release.isDraft) { throw "Expected $tag to still be a draft." }
+
+          $names = @($release.assets | ForEach-Object { $_.name })
+          Write-Host "Draft assets: $($names -join ', ')"
+          if (-not ($names | Where-Object { $_ -match '(?i)setup.*\.exe$' })) { throw 'Draft is missing the Velopack Setup executable.' }
+          if ($names -notcontains 'releases.stable.json') { throw 'Draft is missing releases.stable.json.' }
+          if (-not ($names | Where-Object { $_ -like '*.nupkg' })) { throw 'Draft is missing the full nupkg package.' }
+          if ($names -notcontains 'SHA256SUMS.txt') { throw 'Draft is missing SHA256SUMS.txt.' }
+
+          gh release edit $tag --repo "$env:REPO" --draft=false
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host "Published $tag: https://github.com/${{ github.repository }}/releases/tag/$tag"

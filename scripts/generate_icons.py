@@ -19,12 +19,12 @@ def rounded_mask(size: int, radius: int) -> Image.Image:
     return mask
 
 
-def gradient(size: int, start: tuple[int, int, int], end: tuple[int, int, int]) -> Image.Image:
-    img = Image.new("RGB", (size, size))
+def gradient(width: int, height: int, start: tuple[int, int, int], end: tuple[int, int, int]) -> Image.Image:
+    img = Image.new("RGB", (width, height))
     px = img.load()
-    for y in range(size):
-        for x in range(size):
-            t = (x * 0.45 + y * 0.55) / (size - 1)
+    for y in range(height):
+        for x in range(width):
+            t = (x * 0.45 / max(1, width - 1)) + (y * 0.55 / max(1, height - 1))
             px[x, y] = tuple(round(start[i] + (end[i] - start[i]) * t) for i in range(3))
     return img
 
@@ -46,7 +46,7 @@ def cursor_points(size: int) -> list[tuple[float, float]]:
 def build(active: bool) -> Image.Image:
     start = (9, 76, 158) if active else (75, 85, 99)
     end = (13, 164, 147) if active else (107, 114, 128)
-    base = gradient(SIZE, start, end).convert("RGBA")
+    base = gradient(SIZE, SIZE, start, end).convert("RGBA")
     base.putalpha(rounded_mask(SIZE, 224))
 
     # Soft inner highlight.
@@ -89,15 +89,47 @@ def build(active: bool) -> Image.Image:
     return base
 
 
+def store_assets(icon: Image.Image) -> None:
+    """MSIX/Store logo assets derived from the main icon."""
+    assets = OUT.parent / "packaging" / "msix" / "Assets"
+    assets.mkdir(parents=True, exist_ok=True)
+    resample = Image.Resampling.LANCZOS
+    squares = {
+        "StoreLogo.png": 50,
+        "Square44x44Logo.png": 44,
+        "Square150x150Logo.png": 150,
+        "LargeTile.png": 310,
+        "Square310x310Logo.png": 310,
+        "SmallTile.png": 71,
+    }
+    for name, size in squares.items():
+        icon.resize((size, size), resample).save(assets / name)
+
+    for name, (width, height) in {
+        "Wide310x150Logo.png": (310, 150),
+        "SplashScreen.png": (620, 300),
+    }.items():
+        canvas = gradient(width, height, (9, 76, 158), (13, 164, 147)).convert("RGBA")
+        tile = icon.resize((height, height), resample)
+        canvas.alpha_composite(tile, ((width - height) // 2, 0))
+        canvas.save(assets / name)
+    print(f"wrote MSIX/store assets to {assets}")
+
+
 def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
+    active_icon = None
     for active, stem in ((True, "icon"), (False, "icon-off")):
         img = build(active)
+        if active:
+            active_icon = img
         # Transparent corners are preserved by the mask.
         img.save(OUT / f"{stem}.png")
         ico = OUT / f"{stem}.ico"
         img.save(ico, format="ICO", sizes=ICO_SIZES)
         print(f"wrote {OUT / (stem + '.png')} and {ico}")
+    if active_icon is not None:
+        store_assets(active_icon)
     return 0
 
 

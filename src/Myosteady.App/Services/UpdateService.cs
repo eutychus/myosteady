@@ -31,7 +31,10 @@ public sealed class UpdateService
 
         try
         {
-            _manager ??= new UpdateManager(new GithubSource(AppInfo.RepoUrl, null, false));
+            _manager ??= new UpdateManager(
+                new GithubSource(AppInfo.RepoUrl, null, false),
+                new UpdateOptions { ExplicitChannel = AppInfo.UpdateChannel },
+                null);
             if (!_manager.IsInstalled)
             {
                 if (userInitiated)

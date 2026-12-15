@@ -1,0 +1,60 @@
+name: Bug report
+description: Report a crash, cursor problem, blocked click, or other unexpected behavior.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping make Myosteady safer. **Do not include screenshots, logs, or recordings that show personal information, passwords, or private cursor activity.** Logs from `%APPDATA%\Myosteady\logs\app.log` contain lifecycle and error messages only.
+  - type: input
+    id: version
+    attributes:
+      label: Myosteady version and install type
+      placeholder: "0.1.0, GitHub Setup.exe (direct download)"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version and display setup
+      placeholder: "Windows 11 24H2, 150% scaling, two monitors"
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: settings
+    attributes:
+      label: Relevant settings
+      description: Algorithm/preset, strength, pointer speed, hold-still zone, click guard and hold time, exclusions, and whether the app was in front.
+  - type: dropdown
+    id: emergency
+    attributes:
+      label: Could you recover with Ctrl+Alt+Esc or the tray icon?
+      options:
+        - "Yes"
+        - "No — I had to kill the process or sign out"
+        - "Not applicable"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log lines (optional)
+      description: Remove anything you do not want to share publicly.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I am not reporting a security vulnerability (those go through SECURITY.md).
+          required: true
+        - label: I have removed personal or sensitive information from this report.
+          required: true

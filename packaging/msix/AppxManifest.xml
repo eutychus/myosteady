@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Template for the future Microsoft Store MSIX package. Replace all REPLACE_WITH_* values
+  with the identity assigned by Partner Center before packaging. See docs/store-submission.md.
+  Not built or validated by CI for v0.1.0.
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap5 rescap">
+
+  <Identity
+    Name="REPLACE_WITH_RESERVED_PACKAGE_NAME"
+    Publisher="CN=REPLACE_WITH_PUBLISHER_ID"
+    Version="0.1.0.0"
+    ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>Myosteady</DisplayName>
+    <PublisherDisplayName>REPLACE WITH PUBLISHER DISPLAY NAME</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <Description>Free, open-source mouse stabilization and accidental-click protection for people with hand tremor.</Description>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Applications>
+    <Application Id="App" Executable="Myosteady.exe" EntryPoint="Windows.FullTrustApplication">
+      <!-- mediumIL is the normal trust level for full-trust packaged desktop apps. -->
+      <uap:VisualElements
+        DisplayName="Myosteady"
+        Description="Free, open-source mouse stabilization and accidental-click protection for people with hand tremor."
+        BackgroundColor="#0B4C9E"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile
+          Wide310x150Logo="Assets\Wide310x150Logo.png"
+          Square310x310Logo="Assets\Square310x310Logo.png"
+          ShortName="Myosteady" />
+        <uap:SplashScreen Image="Assets\SplashScreen.png" />
+      </uap:VisualElements>
+      <Extensions>
+        <!-- Users can enable/disable this in Windows Startup settings; the app cannot re-enable it. -->
+        <uap5:Extension Category="windows.startupTask" Executable="Myosteady.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap5:StartupTask TaskId="MyosteadyStartup" Enabled="false" DisplayName="Myosteady" />
+        </uap5:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

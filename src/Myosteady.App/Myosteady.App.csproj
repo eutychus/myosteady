@@ -5,6 +5,8 @@
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <!-- WPF owns DPI scaling; the manifest declares PerMonitorV2 for hook/injection coordinates. -->
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <AssemblyName>Myosteady</AssemblyName>
     <RootNamespace>Myosteady.App</RootNamespace>
@@ -17,12 +19,21 @@
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(StoreBuild)' == 'true'">
+    <DefineConstants>$(DefineConstants);STORE_BUILD</DefineConstants>
+  </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\Myosteady.Core\Myosteady.Core.csproj" />
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="Velopack" Version="1.2.161" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Resource Include="..\..\assets\icon.ico" Link="Resources\app.ico" />
     <Resource Include="..\..\assets\icon-off.ico" Link="Resources\app-off.ico" />
+    <Resource Include="..\..\assets\icon.png" Link="Resources\icon.png" />
   </ItemGroup>
 </Project>

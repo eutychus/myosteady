@@ -37,10 +37,6 @@ public class InputPipelineTests
             Buttons.Add((button, true));
             return true;
         }
-
-        public void MoveRelative(int dx, int dy)
-        {
-        }
     }
 
     private static AppSettings ActiveSettings(Action<AppSettings>? configure = null)

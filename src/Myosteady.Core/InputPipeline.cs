@@ -9,8 +9,6 @@ public interface IInputInjector
     bool MoveAbsolute(int x, int y);
 
     bool ButtonDown(MouseButton button);
-
-    void MoveRelative(int dx, int dy);
 }
 
 public readonly record struct MoveDecision(bool Suppress, IntPoint? InjectedTarget, bool InjectionFailed = false);

@@ -1,0 +1,29 @@
+# Build output
+bin/
+obj/
+artifacts/
+TestResults/
+coverage*.xml
+*.binlog
+
+# Local tooling and scratch
+.tools/
+.superpowers/
+.dotnet/
+.vs/
+.idea/
+*.user
+*.suo
+
+# Signing material and local secrets
+*.pfx
+*.p12
+*.cer
+*.crt
+*.key
+*.snk
+secrets/
+
+# Local screenshots and temporary files
+screenshots/
+*.tmp

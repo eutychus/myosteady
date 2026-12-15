@@ -79,8 +79,9 @@ public class TremorEngineTests
         var target = engine.Update(1, 0, 5000);
 
         Assert.Equal(new Vec2(501, 600), engine.RawPosition);
-        Assert.Equal(new Vec2(501, 600), engine.FilteredPosition);
-        Assert.Equal(new IntPoint(501, 600), target);
+        Assert.InRange(engine.FilteredPosition.X, 500.0, 501.0);
+        Assert.Equal(600.0, engine.FilteredPosition.Y, 6);
+        Assert.Equal(new IntPoint(500, 600), target);
     }
 
     [Fact]

@@ -39,6 +39,9 @@ public sealed class TremorEngine
         FilteredPosition = RawPosition;
         Target = new IntPoint(x, y);
         _filter.Reset();
+        // Seed the filter at the new position so the first post-resync movement is smoothed
+        // immediately instead of passing through as a filter's first sample.
+        _ = _filter.Filter(RawPosition, TimeStep.DefaultSeconds);
         _hasTimestamp = false;
         _lastDt = TimeStep.DefaultSeconds;
         LastTimestampMs = 0;
